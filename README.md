@@ -79,6 +79,8 @@ with-pg-16 make test
 make clean
 ```
 
-### Performance principles
+## Anti-features
 
-- zero-copy
+- No inline SQL in directives
+- No specifying postgres connection details on the nginx config. Taking a lesson learned from PostgREST,
+  we will only rely on a config file in .ini format for this and perhaps env vars.
