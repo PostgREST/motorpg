@@ -1,68 +1,84 @@
-## Motorpg (Vaporware)
+# Motorpg
 
-Nginx as the Postgres HTTP Server.
+An Nginx module that serves as a gateway to Postgres.
 
-- Like [Oracle's mod_plsql](https://docs.oracle.com/cd/B14099_19/web.1012/b14010/concept.htm) but for Postgres.
-- Controls Nginx from PostgreSQL itself, keeps the paradigm of database as source of truth.
-- Takes advantage of all the functionality built for Nginx.
-- Separate server (doesn't need to be inside PostgreSQL).
+## Directives
 
-## Interface
+```
+pg_func <func_name> [args] ...;
+
+default: none
+context: location
+```
+
+Ran a postgres function taking any number of nginx [complex values](https://nginx.org/en/docs/dev/development_guide.html#http_complex_values) as arguments.
+
+## Examples
+
+Having:
 
 ```sql
-create or replace function motor_config() $$
-user                    motorpg;
-worker_processes        4;
+create or replace function greetings(firstname text, lastname text) returns text as $$
+  select 'Greetings ' || firstname || ' ' || lastname;
+$$ language sql;
+```
 
-events {
-    worker_connections  1024;
-}
-
-http {
-    default_type        application/octet-stream;
-
-    server {
-        listen          8080;
-        server_name     main;
-        pg_listen       motorpg;
-
-        location / {
-           pg_function getallprojects;
-           default_type application/json;
-        }
-
-        location /all_projects {
-           pg_function get_projects_below $arg_id;
-           default_type text/html;
-        }
-    }
+```nginx.conf
+location /greetings {
+    pg_func greetings $arg_firstname $arg_lastname;
 }
 ```
 
-Reload config:
+You can request:
 
-```sql
-NOTIFY motorpg;
+```bash
+curl 'localhost:8080/greetings?firstname=Marcus&lastname=Aurelius'
+Greetings Marcus Aurelius
 ```
 
-## Future
+## Installation
 
-* examples
-  - guarding with auth
-  - rate limiting
-  - caching
-  - Enable `pg_graphql` in an endpoint for jamstack devs
+```
+git clone https://github.com/PostgREST/motorpg
 
-* nginx logs directly to pg
-
-## Research
-
-- https://github.com/webserver-llc/angie
-- https://github.com/nginx/unit
-- https://github.com/borisovs/pool
-- https://github.com/lyokha/nginx-haskell-module
-- https://github.com/vstakhov/libucl
+cd /path/to/nginx/source
+./configure --with-compat --add-dynamic-module=/path/to/motorpg
+```
 
 ## Development
 
-- 1. [ ] consume nginx config from pg
+[Nix](https://nixos.org/download) is required for development. The go inside `nix-shell` to have all dependencies ready.
+
+- For compiling:
+
+```
+make
+```
+
+- For starting a local nginx with a local postgres:
+
+```
+with-pg-16 make start
+```
+
+- For hot reloading:
+
+```
+with-pg-16 make watch
+```
+
+- For running tests:
+
+```
+with-pg-16 make test
+```
+
+- Clean object files:
+
+```
+make clean
+```
+
+### Performance principles
+
+- zero-copy
