@@ -39,8 +39,9 @@ nginx/objs/$(NGX_MODULE_NAME).so: $(MODULE_SRC)
 start: nginx/objs/nginx nginx/objs/$(NGX_MODULE_NAME).so
 	./nginx/objs/nginx -g $(load_module_ngx_directive) -p nix/nginx-local -e stderr
 
+.PHONY: test
 test: nginx/objs/nginx nginx/objs/$(NGX_MODULE_NAME).so
-	TEST_NGINX_GLOBALS=$(load_module_ngx_directive) TEST_NGINX_BINARY=../nginx/objs/nginx prove -I. -r t
+	TEST_NGINX_GLOBALS=$(load_module_ngx_directive) TEST_NGINX_BINARY=$(realpath ./nginx/objs/nginx) pytest -v test/*
 
 clean:
 	rm -rf nginx/objs && rm -rf config

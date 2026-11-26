@@ -20,6 +20,9 @@ mkShell {
       postgresql_16
       pkg-config
       entr
+      python3
+      python3.pkgs.pytest
+      python3.pkgs.requests
     ];
 
   shellHook = ''

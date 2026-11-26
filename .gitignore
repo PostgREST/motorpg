@@ -2,3 +2,4 @@
 nginx.pid
 tags
 config
+__pycache__
