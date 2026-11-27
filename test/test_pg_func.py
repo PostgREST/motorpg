@@ -88,7 +88,7 @@ def nginx_server():
     if proc.poll() is not None:
         _, stderr_output = proc.communicate(timeout=1)
         raise RuntimeError(
-            f"{NGINX_BIN} exited with {proc.returncode}: {stderr_output}"
+            f"{nginx_binary} exited with {proc.returncode}: {stderr_output}"
         )
 
     # wait for nginx to start
