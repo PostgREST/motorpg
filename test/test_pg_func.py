@@ -169,3 +169,29 @@ def test_function_exceeds_max_args_config():
     assert error is not None
     assert "exceeds the allowed number" in error
     assert "100" in error
+
+
+NGINX_CONF_NO_FUNC_NAME = """
+daemon off;
+pid        ./nginx.pid;
+
+events {}
+
+http {
+  access_log /dev/stdout;
+  error_log /dev/stderr debug;
+
+  server {
+    location /no_func {
+      pg_func;
+    }
+  }
+}
+"""
+
+
+def test_function_missing_name():
+    """A pg function with missing function name should fail at config parsing."""
+    error = nginx_validate_config(NGINX_CONF_NO_FUNC_NAME)
+    assert error is not None
+    assert "invalid number of arguments" in error
