@@ -1,5 +1,11 @@
 import pytest
 import requests
+import subprocess
+import os
+import tempfile
+import shutil
+
+from conftest import nginx_validate_config
 
 TIMEOUT = 2
 
@@ -52,6 +58,10 @@ http {{
 }}
 """
 
+def test_main_config_valid():
+    """The main NGINX_CONF should be valid."""
+    error = nginx_validate_config(NGINX_CONF)
+    assert error is None
 
 @pytest.mark.parametrize("nginx_server", [{"NGINX_CONF": NGINX_CONF}], indirect=True)
 def test_function_no_args(nginx_server):
@@ -100,3 +110,62 @@ def test_only_scalars_supported(nginx_server):
     """Only scalars are supported, a function returning SETOF will fail."""
     response = requests.get(f"{BASE_URL}/wrong2", timeout=TIMEOUT)
     assert response.status_code == 500
+
+NAMEDATALEN = 64
+
+NGINX_CONF_LONG_FUNC_NAME = f"""
+daemon off;
+pid        ./nginx.pid;
+
+events {{}}
+
+http {{
+  access_log /dev/stdout;
+  error_log /dev/stderr debug;
+
+  server {{
+    location /long_func_name {{
+      pg_func {("x" * (NAMEDATALEN + 1))} $arg_name;
+    }}
+  }}
+}}
+"""
+
+
+def test_function_name_exceeds_max_length_config():
+    """A pg function with name exceeding NAMEDATALEN should fail at config parsing."""
+    error = nginx_validate_config(NGINX_CONF_LONG_FUNC_NAME)
+    assert error is not None
+    assert "exceeds the allowed number of characters" in error
+    assert "64" in error
+
+
+FUNC_MAX_ARGS = 100
+
+LONG_ARGS = " ".join(f"$http_host" for i in range(1, FUNC_MAX_ARGS + 2))
+
+NGINX_CONF_LONG_ARGS = f"""
+daemon off;
+pid        ./nginx.pid;
+
+events {{}}
+
+http {{
+  access_log /dev/stdout;
+  error_log /dev/stderr debug;
+
+  server {{
+    location /long_args {{
+      pg_func test_func {LONG_ARGS};
+    }}
+  }}
+}}
+"""
+
+
+def test_function_exceeds_max_args_config():
+    """A pg function with more than FUNC_MAX_ARGS (100) should fail at config parsing."""
+    error = nginx_validate_config(NGINX_CONF_LONG_ARGS)
+    assert error is not None
+    assert "exceeds the allowed number" in error
+    assert "100" in error
