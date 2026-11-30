@@ -268,6 +268,13 @@ pg_func_parse(ngx_conf_t *cf, __attribute__((unused)) ngx_command_t *cmd, void *
 {
     motor_conf *mconf = conf;
 
+    /* Check if pg_func was already set in this location */
+    /* This is a bit of a trick playing on the fact that Nginx will call a single motor_create_loc_conf function
+       for two pg_func_parse, so the mconf will have a previous non-zero value. */
+    if (mconf->func_name.len != 0) {
+        return "is duplicated";
+    }
+
     // cf->args->nelts is the total number of tokens on this line,
     // including the directive name itself ("pg_func").
     // [0] = "pg_func"

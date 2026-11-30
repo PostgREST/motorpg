@@ -195,3 +195,30 @@ def test_function_missing_name():
     error = nginx_validate_config(NGINX_CONF_NO_FUNC_NAME)
     assert error is not None
     assert "invalid number of arguments" in error
+
+
+NGINX_CONF_DUPLICATE_PG_FUNC = """
+daemon off;
+pid        ./nginx.pid;
+
+events {}
+
+http {
+  access_log /dev/stdout;
+  error_log /dev/stderr debug;
+
+  server {
+    location /duplicate {
+      pg_func test_func1 $arg_name;
+      pg_func test_func2 $arg_name;
+    }
+  }
+}
+"""
+
+
+def test_function_duplicate_pg_func():
+    """A location with duplicate pg_func directives should fail at config parsing."""
+    error = nginx_validate_config(NGINX_CONF_DUPLICATE_PG_FUNC)
+    assert error is not None
+    assert "\"pg_func\" directive is duplicated" in error
