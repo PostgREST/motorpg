@@ -32,7 +32,7 @@ config: config.in
 	sed -i 's~@NGX_MODULE_LIBS@~$(NGX_MODULE_LIBS)~g' config
 	sed -i 's~@NGX_MODULE_INCS@~$(NGX_MODULE_INCS)~g' config
 
-nginx/objs/$(NGX_MODULE_NAME).so: $(MODULE_SRC)
+$(module_dynamic_lib): $(MODULE_SRC) $(MODULE_HEADERS)
 	cd nginx
 	make CFLAGS='$(CFLAGS_MODULE)' modules
 

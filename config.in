@@ -8,6 +8,7 @@ if test -n "$ngx_module_link"; then
     ngx_module_type=HTTP
     ngx_module_name=$ngx_addon_name
     ngx_module_srcs="@MODULE_SRC@"
+    ngx_module_deps="@MODULE_HEADERS@"
 
     . auto/module
 else
