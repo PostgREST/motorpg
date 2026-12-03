@@ -1,5 +1,9 @@
 .ONESHELL: # enables `cd` inside a target to work normally https://stackoverflow.com/a/30590240/4692662
 
+NGX_BUILD_DIR=nginx/objs
+
+NGX_BIN=$(NGX_BUILD_DIR)/nginx
+
 NGX_MODULE_NAME=motorpg
 
 NGX_MODULE_LIBS=$(shell pkg-config --libs-only-l libpq)
@@ -14,16 +18,16 @@ CFLAGS=-Werror -D NGX_MODULE_NAME=$(NGX_MODULE_NAME)
 
 CFLAGS_MODULE=-Wall -Wextra -Werror -D NGX_MODULE_NAME=$(NGX_MODULE_NAME)
 
-module_dynamic_lib=nginx/objs/$(NGX_MODULE_NAME).so
+module_dynamic_lib=$(NGX_BUILD_DIR)/$(NGX_MODULE_NAME).so
 
 load_module_ngx_directive="load_module $(realpath .)/$(module_dynamic_lib);"
 
-build: nginx/objs/nginx $(module_dynamic_lib)
+build: $(NGX_BIN) $(module_dynamic_lib)
 
-nginx/objs/nginx: config
+$(NGX_BIN): config
 	cd nginx
 	./auto/configure --with-debug --with-compat --add-dynamic-module=..
-	$(MAKE) CFLAGS='$(CFLAGS)'
+	$(MAKE) -f objs/Makefile CFLAGS='$(CFLAGS)' binary
 
 config: config.in
 	sed "s/@NGX_MODULE_NAME@/$(NGX_MODULE_NAME)/g" config.in > config
@@ -32,23 +36,26 @@ config: config.in
 	sed -i 's~@NGX_MODULE_LIBS@~$(NGX_MODULE_LIBS)~g' config
 	sed -i 's~@NGX_MODULE_INCS@~$(NGX_MODULE_INCS)~g' config
 
-$(module_dynamic_lib): $(MODULE_SRC) $(MODULE_HEADERS)
+$(module_dynamic_lib): $(NGX_BIN) $(MODULE_SRC) $(MODULE_HEADERS)
 	cd nginx
 	$(MAKE) CFLAGS='$(CFLAGS_MODULE)' modules
 
-start: nginx/objs/nginx $(module_dynamic_lib)
-	./nginx/objs/nginx -g $(load_module_ngx_directive) -p nix/nginx-local -e stderr
+.PHONY: start
+start: $(NGX_BIN) $(module_dynamic_lib)
+	./$(NGX_BIN) -g $(load_module_ngx_directive) -p nix/nginx-local -e stderr
 
 .PHONY: reload
-reload:
-	./nginx/objs/nginx -g $(load_module_ngx_directive) -p nix/nginx-local -e stderr -s reload
+reload: $(NGX_BIN) $(module_dynamic_lib)
+	./$(NGX_BIN) -g $(load_module_ngx_directive) -p nix/nginx-local -e stderr -s reload
 
 .PHONY: test
-test: nginx/objs/nginx $(module_dynamic_lib)
-	TEST_NGINX_GLOBALS=$(load_module_ngx_directive) TEST_NGINX_BINARY=$(realpath ./nginx/objs/nginx) pytest -v test/*
+test: $(NGX_BIN) $(module_dynamic_lib)
+	TEST_NGINX_GLOBALS=$(load_module_ngx_directive) TEST_NGINX_BINARY=$(realpath ./$(NGX_BIN)) pytest -v test/*
 
+.PHONY: clean
 clean:
-	rm -rf nginx/objs && rm -rf config
+	rm -rf $(NGX_BUILD_DIR) && rm -rf config
 
+.PHONY: watch
 watch:
 	find . -type f \( -name '*.c' -o -name '*.h' \) | entr -dr $(MAKE) start
