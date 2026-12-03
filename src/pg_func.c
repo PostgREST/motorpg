@@ -264,9 +264,14 @@ oom:
  * subsequent param into a complex value.
  */
 char *
-pg_func_parse(ngx_conf_t *cf, __attribute__((unused)) ngx_command_t *cmd, void *conf)
+pg_func_parse(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 {
     motor_conf *mconf = conf;
+
+    // Only works during reload not at startup, see https://github.com/nginx/nginx/pull/2080
+    ngx_conf_log_error(NGX_LOG_DEBUG, cf, 0,
+                       "%V: parsing directive with %ui elements",
+                       &cmd->name, cf->args->nelts);
 
     /* Check if pg_func was already set in this location */
     /* This is a bit of a trick playing on the fact that Nginx will call a single motor_create_loc_conf function

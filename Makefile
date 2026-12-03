@@ -39,6 +39,10 @@ $(module_dynamic_lib): $(MODULE_SRC) $(MODULE_HEADERS)
 start: nginx/objs/nginx nginx/objs/$(NGX_MODULE_NAME).so
 	./nginx/objs/nginx -g $(load_module_ngx_directive) -p nix/nginx-local -e stderr
 
+.PHONY: reload
+reload:
+	./nginx/objs/nginx -g $(load_module_ngx_directive) -p nix/nginx-local -e stderr -s reload
+
 .PHONY: test
 test: nginx/objs/nginx nginx/objs/$(NGX_MODULE_NAME).so
 	TEST_NGINX_GLOBALS=$(load_module_ngx_directive) TEST_NGINX_BINARY=$(realpath ./nginx/objs/nginx) pytest -v test/*
