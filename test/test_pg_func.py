@@ -51,6 +51,10 @@ http {{
       pg_func buona_giornata $arg_foo;
     }}
 
+    location /null_result {{
+      pg_func null_result;
+    }}
+
     location /wrong2 {{
       pg_func some_rows;
     }}
@@ -110,6 +114,14 @@ def test_only_scalars_supported(nginx_server):
     """Only scalars are supported, a function returning SETOF will fail."""
     response = requests.get(f"{BASE_URL}/wrong2", timeout=TIMEOUT)
     assert response.status_code == 500
+
+@pytest.mark.parametrize("nginx_server", [{"NGINX_CONF": NGINX_CONF}], indirect=True)
+def test_function_returns_null(nginx_server):
+    """A pg function that returns null just returns an empty response body"""
+    response = requests.get(f"{BASE_URL}/null_result", timeout=TIMEOUT)
+    assert response.status_code == 200
+    assert response.content == b""
+
 
 NAMEDATALEN = 64
 

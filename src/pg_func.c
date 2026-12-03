@@ -215,12 +215,6 @@ pg_func_handler(ngx_http_request_t *r)
       .len  = PQgetlength(pgc->res, 0, 0),
     };
 
-    if (response.data == NULL) {
-        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                      "PostgreSQL function returned a NULL value");
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
-    }
-
     /* Set Content-Type to "text/plain" */
     r->headers_out.content_type.len = sizeof("text/plain") - 1;
     r->headers_out.content_type.data = (u_char *) "text/plain";
@@ -228,6 +222,11 @@ pg_func_handler(ngx_http_request_t *r)
     /* Prepare to send the response */
     r->headers_out.status = NGX_HTTP_OK;
     r->headers_out.content_length_n = response.len;
+
+    // In case a function returns NULL
+    if (response.len == 0) {
+        r->header_only = 1;
+    }
     ngx_code = ngx_http_send_header(r);
     if (ngx_code == NGX_ERROR || ngx_code > NGX_OK || r->header_only) {
         return ngx_code;

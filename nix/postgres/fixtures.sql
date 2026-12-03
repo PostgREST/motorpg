@@ -13,3 +13,7 @@ $$ language sql;
 create or replace function some_rows() returns setof int as $$
   select x from generate_series(1, 10) x;
 $$ language sql;
+
+create or replace function null_result() returns text as $$
+  select null::text;
+$$ language sql;
