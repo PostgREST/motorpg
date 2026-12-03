@@ -105,6 +105,62 @@ static ngx_str_t build_query(ngx_http_request_t *r, motor_conf *mconf){
     return query_str;
 }
 
+static ngx_int_t
+pg_func_respond(ngx_http_request_t *r, PGresult *res){
+
+    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK) {
+        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                      "PostgreSQL query failed: %s", res? PQresultErrorMessage(res): "no result");
+        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+    // Assume the function returns a scalar for simplicity
+    if (PQntuples(res) != 1 || PQnfields(res) != 1) {
+        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+                      "PostgreSQL function didn't return a scalar");
+        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+    /* Wrap the result in an ngx_str_t for easy output */
+    ngx_str_t response = {
+      .data = (u_char*) PQgetvalue(res, 0, 0),
+      .len  = PQgetlength(res, 0, 0),
+    };
+
+    /* Set Content-Type to "text/plain" */
+    r->headers_out.content_type.len = sizeof("text/plain") - 1;
+    r->headers_out.content_type.data = (u_char *) "text/plain";
+
+    /* Prepare to send the response */
+    r->headers_out.status = NGX_HTTP_OK;
+    r->headers_out.content_length_n = response.len;
+
+    // In case a function returns NULL
+    if (response.len == 0) {
+        r->header_only = 1;
+    }
+    ngx_int_t ngx_code = ngx_http_send_header(r);
+    if (ngx_code == NGX_ERROR || ngx_code > NGX_OK || r->header_only) {
+        return ngx_code;
+    }
+
+    /* Create a buffer for the response body */
+    ngx_buf_t *b = ngx_pcalloc(r->pool, sizeof(ngx_buf_t));
+    if (b == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR;}
+
+    b->pos = response.data;
+    b->last = response.data + response.len;
+    b->memory = 1;    /* this buffer is in memory */
+    b->last_buf = 1;  /* this is the last buffer in the chain */
+
+    /* Send the body */
+    ngx_code = ngx_http_output_filter(r, &(ngx_chain_t){
+        .buf = b,
+    });
+
+    return ngx_code;
+}
+
 /*
  * The request handler. We:
  * 1) Check the method.
@@ -196,57 +252,7 @@ pg_func_handler(ngx_http_request_t *r)
                        paramFormats,
                        PG_TEXT_RESULT_FORMAT);
 
-    if (PQresultStatus(pgc->res) != PGRES_TUPLES_OK) {
-        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                      "PostgreSQL query failed: %s", PQerrorMessage(pgc->conn));
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
-    }
-
-    // Assume the function returns a scalar for simplicity
-    if (PQntuples(pgc->res) != 1 || PQnfields(pgc->res) != 1) {
-        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                      "PostgreSQL function didn't return a scalar");
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
-    }
-
-    /* Wrap the result in an ngx_str_t for easy output */
-    ngx_str_t response = {
-      .data = (u_char*) PQgetvalue(pgc->res, 0, 0),
-      .len  = PQgetlength(pgc->res, 0, 0),
-    };
-
-    /* Set Content-Type to "text/plain" */
-    r->headers_out.content_type.len = sizeof("text/plain") - 1;
-    r->headers_out.content_type.data = (u_char *) "text/plain";
-
-    /* Prepare to send the response */
-    r->headers_out.status = NGX_HTTP_OK;
-    r->headers_out.content_length_n = response.len;
-
-    // In case a function returns NULL
-    if (response.len == 0) {
-        r->header_only = 1;
-    }
-    ngx_code = ngx_http_send_header(r);
-    if (ngx_code == NGX_ERROR || ngx_code > NGX_OK || r->header_only) {
-        return ngx_code;
-    }
-
-    /* Create a buffer for the response body */
-    ngx_buf_t *b = ngx_pcalloc(r->pool, sizeof(ngx_buf_t));
-    if (b == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR;}
-
-    b->pos = response.data;
-    b->last = response.data + response.len;
-    b->memory = 1;    /* this buffer is in memory */
-    b->last_buf = 1;  /* this is the last buffer in the chain */
-
-    /* Send the body */
-    ngx_code = ngx_http_output_filter(r, &(ngx_chain_t){
-        .buf = b,
-    });
-
-    return ngx_code;
+    return pg_func_respond(r, pgc->res);
 }
 
 /*
