@@ -135,16 +135,16 @@ pg_func_handler(ngx_http_request_t *r)
     ngx_uint_t  nparams = mconf->params->nelts;  // number of parameters
 
     const char **paramValues = ngx_palloc(r->pool, sizeof(char *) * nparams);
-    if (paramValues == NULL) { goto oom; }
+    if (paramValues == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
 
     int *paramLengths = ngx_palloc(r->pool, sizeof(int) * nparams);
-    if (paramLengths == NULL) { goto oom; }
+    if (paramLengths == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
 
     int *paramFormats = ngx_palloc(r->pool, sizeof(int) * nparams);
-    if (paramFormats == NULL) { goto oom; }
+    if (paramFormats == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
 
     Oid *paramTypes = ngx_palloc(r->pool, sizeof(int) * nparams);
-    if (paramTypes == NULL) { goto oom; }
+    if (paramTypes == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
 
     ngx_http_complex_value_t *params = mconf->params->elts;
 
@@ -163,10 +163,10 @@ pg_func_handler(ngx_http_request_t *r)
 
     // Create an entry to cleanup later with its handler
     ngx_http_cleanup_t *cleanup = ngx_http_cleanup_add(r, 0); // 0 because no data size is allocated at this stage
-    if (cleanup == NULL) { goto oom; }
+    if (cleanup == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
 
     pg_conn_res *pgc = ngx_pcalloc(r->pool, sizeof(pg_conn_res));
-    if (pgc == NULL) { goto oom; }
+    if (pgc == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
 
     cleanup->data    = pgc;
     cleanup->handler = pg_cleanup_handler;
@@ -184,7 +184,7 @@ pg_func_handler(ngx_http_request_t *r)
 
     // Build the query string
     ngx_str_t  query_str = build_query(r, mconf);
-    if (query_str.data == NULL) { goto oom; }
+    if (query_str.data == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
 
     // Execute the query
     pgc->res = PQexecParams(pgc->conn,
@@ -235,7 +235,7 @@ pg_func_handler(ngx_http_request_t *r)
 
     /* Create a buffer for the response body */
     ngx_buf_t *b = ngx_pcalloc(r->pool, sizeof(ngx_buf_t));
-    if (b == NULL) { goto oom;}
+    if (b == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR;}
 
     b->pos = response.data;
     b->last = response.data + response.len;
@@ -248,11 +248,6 @@ pg_func_handler(ngx_http_request_t *r)
     });
 
     return ngx_code;
-
-oom:
-    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                  "Couldn't allocate memory");
-    return NGX_HTTP_INTERNAL_SERVER_ERROR;
 }
 
 /*
