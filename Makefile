@@ -23,7 +23,7 @@ build: nginx/objs/nginx $(module_dynamic_lib)
 nginx/objs/nginx: config
 	cd nginx
 	./auto/configure --with-debug --with-compat --add-dynamic-module=..
-	make CFLAGS='$(CFLAGS)'
+	$(MAKE) CFLAGS='$(CFLAGS)'
 
 config: config.in
 	sed "s/@NGX_MODULE_NAME@/$(NGX_MODULE_NAME)/g" config.in > config
@@ -34,7 +34,7 @@ config: config.in
 
 $(module_dynamic_lib): $(MODULE_SRC) $(MODULE_HEADERS)
 	cd nginx
-	make CFLAGS='$(CFLAGS_MODULE)' modules
+	$(MAKE) CFLAGS='$(CFLAGS_MODULE)' modules
 
 start: nginx/objs/nginx nginx/objs/$(NGX_MODULE_NAME).so
 	./nginx/objs/nginx -g $(load_module_ngx_directive) -p nix/nginx-local -e stderr
