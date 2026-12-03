@@ -6,7 +6,7 @@ NGX_BIN=$(NGX_BUILD_DIR)/nginx
 
 NGX_MODULE_NAME=motorpg
 
-NGX_MODULE_LIBS=$(shell pkg-config --libs-only-l libpq)
+NGX_MODULE_LIBS=$(shell pkg-config --libs-only-l libpq) -lgcov
 
 NGX_MODULE_INCS=$(shell pkg-config --cflags-only-I libpq)
 
@@ -16,7 +16,7 @@ MODULE_HEADERS=$(wildcard src/*.h)
 
 CFLAGS=-Werror -D NGX_MODULE_NAME=$(NGX_MODULE_NAME)
 
-CFLAGS_MODULE=-Wall -Wextra -Werror -D NGX_MODULE_NAME=$(NGX_MODULE_NAME)
+CFLAGS_MODULE=-Wall -Wextra -Werror -D NGX_MODULE_NAME=$(NGX_MODULE_NAME) --coverage
 
 module_dynamic_lib=$(NGX_BUILD_DIR)/$(NGX_MODULE_NAME).so
 
@@ -51,6 +51,17 @@ reload: $(NGX_BIN) $(module_dynamic_lib)
 .PHONY: test
 test: $(NGX_BIN) $(module_dynamic_lib)
 	TEST_NGINX_GLOBALS=$(load_module_ngx_directive) TEST_NGINX_BINARY=$(realpath ./$(NGX_BIN)) pytest -v test/*
+
+NGX_ADDON_DIR=$(NGX_BUILD_DIR)/addon
+
+.PHONY: coverage
+coverage: $(NGX_BIN) $(module_dynamic_lib)
+	set -euo pipefail
+	lcov --zerocounters --directory "$(NGX_ADDON_DIR)"
+	$(MAKE) test
+	lcov --capture --directory "$(NGX_ADDON_DIR)" --include '$(CURDIR)/src/*' --output-file "$(NGX_ADDON_DIR)/lcov.info"
+	genhtml "$(NGX_ADDON_DIR)/lcov.info" --output-directory "$(NGX_ADDON_DIR)"
+	printf '\nTo see the results, visit file://%s on your browser\n\n' "$(abspath $(NGX_ADDON_DIR)/index.html)"
 
 .PHONY: clean
 clean:

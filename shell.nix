@@ -23,6 +23,7 @@ mkShell {
       python3
       python3.pkgs.pytest
       python3.pkgs.requests
+      lcov
     ];
 
   shellHook = ''
