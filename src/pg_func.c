@@ -14,7 +14,6 @@
 #define PG_TEXTOID 25
 #define PG_TEXT_RESULT_FORMAT 0
 #define PG_PARAM_BINARY_FORMAT 1
-#define PG_CONNSTRING_LEN 256
 
 typedef struct {
     PGconn   *conn;
@@ -227,10 +226,7 @@ pg_func_handler(ngx_http_request_t *r)
     cleanup->data    = pgc;
     cleanup->handler = pg_cleanup_handler;
 
-    // Connect to the database
-    char connstr[PG_CONNSTRING_LEN];
-    snprintf(connstr, PG_CONNSTRING_LEN, "host=%s user=%s dbname=%s", getenv("PGHOST"), getenv("PGUSER"), getenv("PGDATABASE"));
-    pgc->conn = PQconnectdb(connstr);
+    pgc->conn = PQconnectdb(""); // picks the env vars automatically since Nginx passed them down to the worker
 
     if (PQstatus(pgc->conn) != CONNECTION_OK) {
         ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
