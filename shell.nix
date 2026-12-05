@@ -1,30 +1,27 @@
 with import (builtins.fetchTarball {
-  name = "24.05";
-  url = "https://github.com/NixOS/nixpkgs/archive/refs/tags/24.05.tar.gz";
-  sha256 = "sha256:1lr1h35prqkd1mkmzriwlpvxcb34kmhc9dnr48gkm8hh089hifmx";
+  name = "26.11";
+  url = "https://github.com/NixOS/nixpkgs/archive/refs/tags/26.11.tar.gz";
 }) {};
 mkShell {
   buildInputs =
   let
     supportedPgVersions = [
-      postgresql_12
-      postgresql_13
-      postgresql_14
       postgresql_15
       postgresql_16
+      postgresql_17
+      postgresql_18
+      postgresql_19
     ];
   in
     [
-      openssl zlib pcre libxml2 libxslt perl
-      (map (x: callPackage ./nix/postgres/pgScript.nix { postgresql = x;}) supportedPgVersions)
-      postgresql_16
+      openssl zlib pcre2 libxml2 libxslt perl
       pkg-config
       entr
       python3
       python3.pkgs.pytest
       python3.pkgs.requests
       lcov
-    ];
+    ] ++ map (postgresql: callPackage ./nix/postgres/pgScript.nix { inherit postgresql; }) supportedPgVersions;
 
   shellHook = ''
     export HISTFILE=.history
