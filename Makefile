@@ -70,3 +70,12 @@ clean:
 .PHONY: watch
 watch:
 	find . -type f \( -name '*.c' -o -name '*.h' \) | entr -dr $(MAKE) start
+
+.PHONY: style
+style:
+	clang-format -i src/*
+
+.PHONY: style-check
+style-check:
+	clang-format -i src/*
+	git diff-index --exit-code HEAD -- '*.c'

@@ -15,12 +15,14 @@ mkShell {
   in
     [
       openssl zlib pcre2 libxml2 libxslt perl
+      postgresql_19
       pkg-config
       entr
       python3
       python3.pkgs.pytest
       python3.pkgs.requests
       lcov
+      clang-tools
     ] ++ map (postgresql: callPackage ./nix/postgres/pgScript.nix { inherit postgresql; }) supportedPgVersions;
 
   shellHook = ''

@@ -6,8 +6,8 @@
  * each parameter being a complex value (so it can handle variables).
  */
 typedef struct {
-    ngx_str_t    func_name;
-    ngx_array_t  *params;   /* array of ngx_http_complex_value_t */
+  ngx_str_t    func_name;
+  ngx_array_t *params; /* array of ngx_http_complex_value_t */
 } motor_conf;
 
 extern ngx_module_t NGX_MODULE_NAME;

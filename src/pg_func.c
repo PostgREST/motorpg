@@ -2,8 +2,8 @@
 #include <ngx_core.h>
 #include <ngx_http.h>
 
-#include <stdlib.h>
 #include <math.h>
+#include <stdlib.h>
 
 #include <libpq-fe.h>
 #include <pg_config_manual.h>
@@ -16,148 +16,151 @@
 #define PG_PARAM_BINARY_FORMAT 1
 
 typedef struct {
-    PGconn   *conn;
-    PGresult *res;
+  PGconn   *conn;
+  PGresult *res;
 } pg_conn_res;
 
 /*
- * This cleanup handler ensures the pg connection and the result data will always be freed at the end of the request.
+ * This cleanup handler ensures the pg connection and the result data will always be freed at the
+ * end of the request.
  * - It works even when we do return <NGX_CODE> before the end of the function.
  * - It helps tidying up the code, otherwise we would have to cleanup at every error stage.
  */
-static void
-pg_cleanup_handler(void *data)
-{
-    pg_conn_res *pgc = data;
-    if (pgc == NULL) {
-        return;
-    }
+static void pg_cleanup_handler(void *data) {
+  pg_conn_res *pgc = data;
+  if (pgc == NULL) {
+    return;
+  }
 
-    // Always clear the PGresult if it exists
-    if (pgc->res) {
-        PQclear(pgc->res);
-        pgc->res = NULL;
-    }
+  // Always clear the PGresult if it exists
+  if (pgc->res) {
+    PQclear(pgc->res);
+    pgc->res = NULL;
+  }
 
-    // Finish the connection if it exists
-    if (pgc->conn) {
-        PQfinish(pgc->conn);
-        pgc->conn = NULL;
-    }
+  // Finish the connection if it exists
+  if (pgc->conn) {
+    PQfinish(pgc->conn);
+    pgc->conn = NULL;
+  }
 }
 
 /* We'll create a query like: "SELECT <func_name>($1,$2,...)". */
-static ngx_str_t build_query(ngx_http_request_t *r, motor_conf *mconf){
-    ngx_uint_t nparams = mconf->params->nelts;
+static ngx_str_t build_query(ngx_http_request_t *r, motor_conf *mconf) {
+  ngx_uint_t nparams = mconf->params->nelts;
 
-    // Calculate length
-    // SELECT func()
-    static const size_t select_query_base_len =
-      sizeof("SELECT ") - 1 + // - 1 for the implicit null terminator
-      NAMEDATALEN +           // name of the function
-      2                       // ()
+  // Calculate length
+  // SELECT func()
+  static const size_t select_query_base_len = sizeof("SELECT ") -
+                                              1 +           // - 1 for the implicit null terminator
+                                              NAMEDATALEN + // name of the function
+                                              2             // ()
       ;
 
-    // $1, $2, ...., $FUNC_MAX_ARGS
-    static const size_t placeholder_max_len =
-      1 +                        // "$" for the placeholder prefix
-      log10(FUNC_MAX_ARGS) + 1 + // According to pg FUNC_MAX_ARGS, there can only be 100 parameters per function max.
-                                 // So the placeholders take the form of $1, $2, ... $100 <- being the max size
-                                 // and "100" is the greatest length for the parameter, which is 3 = log10(100) + 1.
-      1                          // ',', let's also consider the optional comma separator.
+  // $1, $2, ...., $FUNC_MAX_ARGS
+  static const size_t placeholder_max_len =
+      1 + // "$" for the placeholder prefix
+      log10(FUNC_MAX_ARGS) +
+      1 + // According to pg FUNC_MAX_ARGS, there can only be 100 parameters per function max.
+          // So the placeholders take the form of $1, $2, ... $100 <- being the max size
+          // and "100" is the greatest length for the parameter, which is 3 = log10(100) + 1.
+      1   // ',', let's also consider the optional comma separator.
       ;
 
-    size_t len = select_query_base_len + (nparams > 0 ? nparams * placeholder_max_len:0) + 1; /* +1 for null terminator */
+  size_t len = select_query_base_len + (nparams > 0 ? nparams * placeholder_max_len : 0) +
+               1; /* +1 for null terminator */
 
-    // Allocate
-    ngx_str_t  query_str = { .data = ngx_pnalloc(r->pool, len) };
+  // Allocate
+  ngx_str_t query_str = {.data = ngx_pnalloc(r->pool, len)};
 
-    if (query_str.data == NULL) { return query_str; } // this would mean allocation failed, return early
-
-    /* Fill in the query string */
-    u_char *tmp = query_str.data;
-
-    /* "SELECT <func_name>(" */
-    tmp = ngx_snprintf(tmp, select_query_base_len, "%s%s(", "SELECT ", mconf->func_name.data);
-
-    if (nparams == 0) {
-        /* No placeholders: just close "()" */
-        *tmp++ = ')';
-    } else {
-        /* Build placeholders */
-        for (size_t i = 1; i <= nparams; i++) {
-            tmp = ngx_snprintf(tmp, placeholder_max_len, "$%ui", i);
-
-            if (i < nparams) {
-                *tmp++ = ',';
-            }
-        }
-        *tmp++ = ')';
-    }
-
-    /* Null-terminate */
-    *tmp = '\0';
-
-    /* Compute the real length used */
-    query_str.len = tmp - query_str.data;
-
+  if (query_str.data == NULL) {
     return query_str;
+  } // this would mean allocation failed, return early
+
+  /* Fill in the query string */
+  u_char *tmp = query_str.data;
+
+  /* "SELECT <func_name>(" */
+  tmp = ngx_snprintf(tmp, select_query_base_len, "%s%s(", "SELECT ", mconf->func_name.data);
+
+  if (nparams == 0) {
+    /* No placeholders: just close "()" */
+    *tmp++ = ')';
+  } else {
+    /* Build placeholders */
+    for (size_t i = 1; i <= nparams; i++) {
+      tmp = ngx_snprintf(tmp, placeholder_max_len, "$%ui", i);
+
+      if (i < nparams) {
+        *tmp++ = ',';
+      }
+    }
+    *tmp++ = ')';
+  }
+
+  /* Null-terminate */
+  *tmp = '\0';
+
+  /* Compute the real length used */
+  query_str.len = tmp - query_str.data;
+
+  return query_str;
 }
 
-static ngx_int_t
-pg_func_respond(ngx_http_request_t *r, PGresult *res){
+static ngx_int_t pg_func_respond(ngx_http_request_t *r, PGresult *res) {
 
-    if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK) {
-        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                      "PostgreSQL query failed: %s", res? PQresultErrorMessage(res): "no result");
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
-    }
+  if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PostgreSQL query failed: %s",
+                  res ? PQresultErrorMessage(res) : "no result");
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
 
-    // Assume the function returns a scalar for simplicity
-    if (PQntuples(res) != 1 || PQnfields(res) != 1) {
-        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                      "PostgreSQL function didn't return a scalar");
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
-    }
+  // Assume the function returns a scalar for simplicity
+  if (PQntuples(res) != 1 || PQnfields(res) != 1) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PostgreSQL function didn't return a scalar");
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
 
-    /* Wrap the result in an ngx_str_t for easy output */
-    ngx_str_t response = {
-      .data = (u_char*) PQgetvalue(res, 0, 0),
-      .len  = PQgetlength(res, 0, 0),
-    };
+  /* Wrap the result in an ngx_str_t for easy output */
+  ngx_str_t response = {
+    .data = (u_char *)PQgetvalue(res, 0, 0),
+    .len  = PQgetlength(res, 0, 0),
+  };
 
-    /* Set Content-Type to "text/plain" */
-    r->headers_out.content_type.len = sizeof("text/plain") - 1;
-    r->headers_out.content_type.data = (u_char *) "text/plain";
+  /* Set Content-Type to "text/plain" */
+  r->headers_out.content_type.len  = sizeof("text/plain") - 1;
+  r->headers_out.content_type.data = (u_char *)"text/plain";
 
-    /* Prepare to send the response */
-    r->headers_out.status = NGX_HTTP_OK;
-    r->headers_out.content_length_n = response.len;
+  /* Prepare to send the response */
+  r->headers_out.status           = NGX_HTTP_OK;
+  r->headers_out.content_length_n = response.len;
 
-    // In case a function returns NULL
-    if (response.len == 0) {
-        r->header_only = 1;
-    }
-    ngx_int_t ngx_code = ngx_http_send_header(r);
-    if (ngx_code == NGX_ERROR || ngx_code > NGX_OK || r->header_only) {
-        return ngx_code;
-    }
-
-    /* Create a buffer for the response body */
-    ngx_buf_t *b = ngx_pcalloc(r->pool, sizeof(ngx_buf_t));
-    if (b == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR;}
-
-    b->pos = response.data;
-    b->last = response.data + response.len;
-    b->memory = 1;    /* this buffer is in memory */
-    b->last_buf = 1;  /* this is the last buffer in the chain */
-
-    /* Send the body */
-    ngx_code = ngx_http_output_filter(r, &(ngx_chain_t){
-        .buf = b,
-    });
-
+  // In case a function returns NULL
+  if (response.len == 0) {
+    r->header_only = 1;
+  }
+  ngx_int_t ngx_code = ngx_http_send_header(r);
+  if (ngx_code == NGX_ERROR || ngx_code > NGX_OK || r->header_only) {
     return ngx_code;
+  }
+
+  /* Create a buffer for the response body */
+  ngx_buf_t *b = ngx_pcalloc(r->pool, sizeof(ngx_buf_t));
+  if (b == NULL) {
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
+
+  b->pos      = response.data;
+  b->last     = response.data + response.len;
+  b->memory   = 1; /* this buffer is in memory */
+  b->last_buf = 1; /* this is the last buffer in the chain */
+
+  /* Send the body */
+  ngx_code = ngx_http_output_filter(r, &(ngx_chain_t){
+                                         .buf = b,
+                                       });
+
+  return ngx_code;
 }
 
 /*
@@ -167,88 +170,96 @@ pg_func_respond(ngx_http_request_t *r, PGresult *res){
  * 3) Evaluate each parameter via ngx_http_complex_value() to get runtime values.
  * 4) Connect to PostgreSQL, execute, return result as text/plain.
  */
-static ngx_int_t
-pg_func_handler(ngx_http_request_t *r)
-{
-    ngx_int_t ngx_code;
+static ngx_int_t pg_func_handler(ngx_http_request_t *r) {
+  ngx_int_t ngx_code;
 
-    /* Retrieve the module's location config */
-    motor_conf   *mconf = ngx_http_get_module_loc_conf(r, NGX_MODULE_NAME);
+  /* Retrieve the module's location config */
+  motor_conf *mconf = ngx_http_get_module_loc_conf(r, NGX_MODULE_NAME);
 
-    /* Only allow GET or HEAD */
-    if (!(r->method & (NGX_HTTP_GET|NGX_HTTP_HEAD))) {
-        return NGX_HTTP_NOT_ALLOWED;
+  /* Only allow GET or HEAD */
+  if (!(r->method & (NGX_HTTP_GET | NGX_HTTP_HEAD))) {
+    return NGX_HTTP_NOT_ALLOWED;
+  }
+
+  /* Discard request body if present, since we don't need it here */
+  ngx_code = ngx_http_discard_request_body(r);
+  if (ngx_code != NGX_OK) {
+    return ngx_code;
+  }
+
+  // Prepare param values by evaluating complex values
+  ngx_uint_t nparams = mconf->params->nelts; // number of parameters
+
+  const char **paramValues = ngx_palloc(r->pool, sizeof(char *) * nparams);
+  if (paramValues == NULL) {
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
+
+  int *paramLengths = ngx_palloc(r->pool, sizeof(int) * nparams);
+  if (paramLengths == NULL) {
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
+
+  int *paramFormats = ngx_palloc(r->pool, sizeof(int) * nparams);
+  if (paramFormats == NULL) {
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
+
+  Oid *paramTypes = ngx_palloc(r->pool, sizeof(int) * nparams);
+  if (paramTypes == NULL) {
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
+
+  ngx_http_complex_value_t *params = mconf->params->elts;
+
+  for (size_t i = 0; i < nparams; i++) {
+    ngx_str_t value;
+
+    if (ngx_http_complex_value(r, &params[i], &value) != NGX_OK) {
+      return NGX_HTTP_INTERNAL_SERVER_ERROR;
     }
 
-    /* Discard request body if present, since we don't need it here */
-    ngx_code = ngx_http_discard_request_body(r);
-    if (ngx_code != NGX_OK) {
-        return ngx_code;
-    }
+    paramValues[i]  = (const char *)value.data;
+    paramTypes[i]   = PG_TEXTOID;
+    paramLengths[i] = value.len;
+    paramFormats[i] = PG_PARAM_BINARY_FORMAT;
+  }
 
-    // Prepare param values by evaluating complex values
-    ngx_uint_t  nparams = mconf->params->nelts;  // number of parameters
+  // Create an entry to cleanup later with its handler
+  ngx_http_cleanup_t *cleanup =
+      ngx_http_cleanup_add(r, 0); // 0 because no data size is allocated at this stage
+  if (cleanup == NULL) {
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
 
-    const char **paramValues = ngx_palloc(r->pool, sizeof(char *) * nparams);
-    if (paramValues == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
+  pg_conn_res *pgc = ngx_pcalloc(r->pool, sizeof(pg_conn_res));
+  if (pgc == NULL) {
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
 
-    int *paramLengths = ngx_palloc(r->pool, sizeof(int) * nparams);
-    if (paramLengths == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
+  cleanup->data    = pgc;
+  cleanup->handler = pg_cleanup_handler;
 
-    int *paramFormats = ngx_palloc(r->pool, sizeof(int) * nparams);
-    if (paramFormats == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
+  pgc->conn = PQconnectdb(
+      ""); // picks the env vars automatically since Nginx passed them down to the worker
 
-    Oid *paramTypes = ngx_palloc(r->pool, sizeof(int) * nparams);
-    if (paramTypes == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
+  if (PQstatus(pgc->conn) != CONNECTION_OK) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PostgreSQL connection failed: %s",
+                  PQerrorMessage(pgc->conn));
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
 
-    ngx_http_complex_value_t *params = mconf->params->elts;
+  // Build the query string
+  ngx_str_t query_str = build_query(r, mconf);
+  if (query_str.data == NULL) {
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
 
-    for (size_t i = 0; i < nparams; i++) {
-        ngx_str_t value;
+  // Execute the query
+  pgc->res = PQexecParams(pgc->conn, (const char *)query_str.data, nparams, paramTypes, paramValues,
+                          paramLengths, paramFormats, PG_TEXT_RESULT_FORMAT);
 
-        if (ngx_http_complex_value(r, &params[i], &value) != NGX_OK) {
-            return NGX_HTTP_INTERNAL_SERVER_ERROR;
-        }
-
-        paramValues[i]  = (const char*) value.data;
-        paramTypes[i]   = PG_TEXTOID;
-        paramLengths[i] = value.len;
-        paramFormats[i] = PG_PARAM_BINARY_FORMAT;
-    }
-
-    // Create an entry to cleanup later with its handler
-    ngx_http_cleanup_t *cleanup = ngx_http_cleanup_add(r, 0); // 0 because no data size is allocated at this stage
-    if (cleanup == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
-
-    pg_conn_res *pgc = ngx_pcalloc(r->pool, sizeof(pg_conn_res));
-    if (pgc == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
-
-    cleanup->data    = pgc;
-    cleanup->handler = pg_cleanup_handler;
-
-    pgc->conn = PQconnectdb(""); // picks the env vars automatically since Nginx passed them down to the worker
-
-    if (PQstatus(pgc->conn) != CONNECTION_OK) {
-        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                      "PostgreSQL connection failed: %s", PQerrorMessage(pgc->conn));
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
-    }
-
-    // Build the query string
-    ngx_str_t  query_str = build_query(r, mconf);
-    if (query_str.data == NULL) { return NGX_HTTP_INTERNAL_SERVER_ERROR; }
-
-    // Execute the query
-    pgc->res = PQexecParams(pgc->conn,
-                       (const char *) query_str.data,
-                       nparams,
-                       paramTypes,
-                       paramValues,
-                       paramLengths,
-                       paramFormats,
-                       PG_TEXT_RESULT_FORMAT);
-
-    return pg_func_respond(r, pgc->res);
+  return pg_func_respond(r, pgc->res);
 }
 
 /*
@@ -259,68 +270,70 @@ pg_func_handler(ngx_http_request_t *r)
  * it calls this. We store <function_name> separately, then compile each
  * subsequent param into a complex value.
  */
-char *
-pg_func_parse(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
-{
-    motor_conf *mconf = conf;
+char *pg_func_parse(ngx_conf_t *cf, ngx_command_t *cmd, void *conf) {
+  motor_conf *mconf = conf;
 
-    // Only works during reload not at startup, see https://github.com/nginx/nginx/pull/2080
-    ngx_conf_log_error(NGX_LOG_DEBUG, cf, 0,
-                       "%V: parsing directive with %ui elements",
-                       &cmd->name, cf->args->nelts);
+  // Only works during reload not at startup, see https://github.com/nginx/nginx/pull/2080
+  ngx_conf_log_error(NGX_LOG_DEBUG, cf, 0, "%V: parsing directive with %ui elements", &cmd->name,
+                     cf->args->nelts);
 
-    /* Check if pg_func was already set in this location */
-    /* This is a bit of a trick playing on the fact that Nginx will call a single motor_create_loc_conf function
-       for two pg_func_parse, so the mconf will have a previous non-zero value. */
-    if (mconf->func_name.len != 0) {
-        return "is duplicated";
+  /* Check if pg_func was already set in this location */
+  /* This is a bit of a trick playing on the fact that Nginx will call a single
+     motor_create_loc_conf function for two pg_func_parse, so the mconf will have a previous
+     non-zero value. */
+  if (mconf->func_name.len != 0) {
+    return "is duplicated";
+  }
+
+  // cf->args->nelts is the total number of tokens on this line,
+  // including the directive name itself ("pg_func").
+  // [0] = "pg_func"
+  // [1] = function name
+  // [2..] = positional parameters
+  ngx_str_t *value = cf->args->elts;
+
+  /* The first argument after "pg_func" is the function name */
+  mconf->func_name = value[1];
+
+  if (mconf->func_name.len > NAMEDATALEN) {
+    ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                       "The function name specified in the \"%s\" directive exceeds the allowed "
+                       "number of characters (%d max): %V",
+                       PG_FUNC_NAME, NAMEDATALEN, &mconf->func_name);
+    return NGX_CONF_ERROR;
+  }
+
+  if (cf->args->nelts - 2 > FUNC_MAX_ARGS) {
+    ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                       "The number of arguments specified in the \"%s\" directive exceeds the "
+                       "allowed number (%d max): %d",
+                       PG_FUNC_NAME, FUNC_MAX_ARGS, cf->args->nelts - 2);
+    return NGX_CONF_ERROR;
+  }
+
+  /* For each subsequent argument, compile it into a complex value */
+  for (size_t i = 2; i < cf->args->nelts; i++) {
+    ngx_http_complex_value_t *cv = ngx_array_push(mconf->params);
+    if (cv == NULL) {
+      return NGX_CONF_ERROR;
     }
 
-    // cf->args->nelts is the total number of tokens on this line,
-    // including the directive name itself ("pg_func").
-    // [0] = "pg_func"
-    // [1] = function name
-    // [2..] = positional parameters
-    ngx_str_t *value = cf->args->elts;
-
-    /* The first argument after "pg_func" is the function name */
-    mconf->func_name = value[1];
-
-    if (mconf->func_name.len > NAMEDATALEN) {
-        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                           "The function name specified in the \"%s\" directive exceeds the allowed number of characters (%d max): %V", PG_FUNC_NAME, NAMEDATALEN, &mconf->func_name);
-        return NGX_CONF_ERROR;
+    if (ngx_http_compile_complex_value(&(ngx_http_compile_complex_value_t){
+          .cf            = cf,
+          .value         = &value[i], /* e.g., $arg_name */
+          .complex_value = cv,
+        }) != NGX_OK) {
+      ngx_conf_log_error(NGX_LOG_EMERG, cf, 0, "Failed to compile complex value for param \"%V\"",
+                         &value[i]);
+      return NGX_CONF_ERROR;
     }
+  }
 
-    if (cf->args->nelts - 2 > FUNC_MAX_ARGS) {
-        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                           "The number of arguments specified in the \"%s\" directive exceeds the allowed number (%d max): %d", PG_FUNC_NAME, FUNC_MAX_ARGS, cf->args->nelts - 2);
-        return NGX_CONF_ERROR;
-    }
+  /* Register our handler for this location */
+  {
+    ngx_http_core_loc_conf_t *clcf = ngx_http_conf_get_module_loc_conf(cf, ngx_http_core_module);
+    clcf->handler                  = pg_func_handler;
+  }
 
-    /* For each subsequent argument, compile it into a complex value */
-    for (size_t i = 2; i < cf->args->nelts; i++) {
-        ngx_http_complex_value_t *cv = ngx_array_push(mconf->params);
-        if (cv == NULL) {
-            return NGX_CONF_ERROR;
-        }
-
-        if (ngx_http_compile_complex_value(&(ngx_http_compile_complex_value_t){
-              .cf = cf,
-              .value = &value[i],   /* e.g., $arg_name */
-              .complex_value = cv,
-            }) != NGX_OK) {
-            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                               "Failed to compile complex value for param \"%V\"", &value[i]);
-            return NGX_CONF_ERROR;
-        }
-    }
-
-    /* Register our handler for this location */
-    {
-        ngx_http_core_loc_conf_t  *clcf = ngx_http_conf_get_module_loc_conf(cf, ngx_http_core_module);
-        clcf->handler = pg_func_handler;
-    }
-
-    return NGX_CONF_OK;
+  return NGX_CONF_OK;
 }
