@@ -66,6 +66,10 @@ http {{
       pg_func sleep $arg_seconds;
     }}
 
+    location /big_response {{
+      pg_func big_response $arg_megabytes;
+    }}
+
     location = /probe {{
       return 204;
     }}
@@ -154,6 +158,25 @@ def test_slow_function(nginx_server):
         assert connection.getresponse().status == 200
         assert probe.status_code == 204
         assert elapsed + wait_time >= sleep_seconds
+
+
+@pytest.mark.parametrize("nginx_server", [{"NGINX_CONF": NGINX_CONF}], indirect=True)
+def test_big_response(nginx_server):
+    """Buffering a large function result makes a subsequent request wait"""
+    megabytes = 100
+    with closing(HTTPConnection(NGINX_HOST, timeout=TIMEOUT)) as connection:
+        connection.request("HEAD", f"/big_response?megabytes={megabytes}")
+        time.sleep(0.1)
+
+        start = time.monotonic()
+        probe = requests.get(f"{BASE_URL}/probe", timeout=10)
+        elapsed = time.monotonic() - start
+
+        response = connection.getresponse()
+        assert response.status == 200
+        assert int(response.getheader("Content-Length")) == megabytes * 1024 * 1024
+        assert probe.status_code == 204
+        assert elapsed >= 0.1
 
 
 NAMEDATALEN = 64
