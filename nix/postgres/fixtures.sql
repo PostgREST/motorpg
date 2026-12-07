@@ -17,3 +17,7 @@ $$ language sql;
 create or replace function null_result() returns text as $$
   select null::text;
 $$ language sql;
+
+create or replace function sleep(seconds text) returns text as $$
+  select pg_sleep(seconds::int);
+$$ language sql;

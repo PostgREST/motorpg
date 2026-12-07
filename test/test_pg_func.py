@@ -1,9 +1,11 @@
 import pytest
 import requests
-import subprocess
 import os
 import tempfile
 import shutil
+import time
+from contextlib import closing
+from http.client import HTTPConnection
 
 from conftest import nginx_validate_config
 
@@ -15,6 +17,7 @@ BASE_URL = f"http://{NGINX_HOST}"
 
 NGINX_CONF = f"""
 daemon off;
+worker_processes 1;
 pid        ./nginx.pid;
 
 env PGDATA;
@@ -57,6 +60,14 @@ http {{
 
     location /wrong2 {{
       pg_func some_rows;
+    }}
+
+    location /sleep {{
+      pg_func sleep $arg_seconds;
+    }}
+
+    location = /probe {{
+      return 204;
     }}
   }}
 }}
@@ -121,6 +132,28 @@ def test_function_returns_null(nginx_server):
     response = requests.get(f"{BASE_URL}/null_result", timeout=TIMEOUT)
     assert response.status_code == 200
     assert response.content == b""
+
+
+@pytest.mark.parametrize("nginx_server", [{"NGINX_CONF": NGINX_CONF}], indirect=True)
+def test_slow_function(nginx_server):
+    """A slow pg function blocks a worker and makes a subsequent request wait"""
+    sleep_seconds = 1
+
+    # we use closing as a simple way (without a thread) to have the /sleep in flight while we send another request
+    with closing(HTTPConnection(NGINX_HOST, timeout=sleep_seconds + 1)) as connection:
+        connection.request("GET", f"/sleep?seconds={sleep_seconds}")
+
+        wait_time = 0.1
+
+        time.sleep(wait_time) # give some time for the sleep request to reach nginx worker
+
+        start = time.monotonic()
+        probe = requests.get(f"{BASE_URL}/probe", timeout=TIMEOUT)
+        elapsed = time.monotonic() - start
+
+        assert connection.getresponse().status == 200
+        assert probe.status_code == 204
+        assert elapsed + wait_time >= sleep_seconds
 
 
 NAMEDATALEN = 64
