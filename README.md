@@ -84,3 +84,9 @@ make clean
 - No inline SQL in directives
 - No specifying postgres connection details on the nginx config. Taking a lesson learned from PostgREST,
   we will only rely on a config file in .ini format for this and perhaps env vars.
+
+## Limitations
+
+- Currently `pg_func` only accepts `text` arguments.
+- There's no connection pool, each request opens and closes a new pg connection.
+- It's fully synchronous, if a pg function takes a while to respond or buffer the nginx worker becomes blocked.
