@@ -11,6 +11,8 @@
 #include "motorpg.h"
 #include "pg_func.h"
 
+#include "util.h"
+
 #define PG_TEXTOID 25
 #define PG_TEXT_RESULT_FORMAT 0
 #define PG_PARAM_BINARY_FORMAT 1
@@ -243,11 +245,57 @@ static ngx_int_t pg_func_handler(ngx_http_request_t *r) {
   cleanup->data    = pgc;
   cleanup->handler = pg_cleanup_handler;
 
-  pgc->conn = PQconnectdb(
+  pgc->conn = PQconnectStart(
       ""); // picks the env vars automatically since Nginx passed them down to the worker
 
-  if (PQstatus(pgc->conn) != CONNECTION_OK) {
-    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PostgreSQL connection failed: %s",
+  if (pgc->conn == NULL || PQstatus(pgc->conn) == CONNECTION_BAD) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, PG_FUNC_NAME ": PQconnectStart failed %s",
+                  pgc->conn ? PQerrorMessage(pgc->conn) : "no connection");
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
+
+  PostgresPollingStatusType status = PGRES_POLLING_FAILED;
+
+  // We follow the procedure mentioned on the docs to establish connection:
+  // > Continue this loop until PQconnectPoll(conn) returns PGRES_POLLING_FAILED, indicating the
+  // connection procedure has failed, or PGRES_POLLING_OK, indicating the connection has been
+  // successfully made. >
+  // https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PQCONNECTSTARTPARAMS
+  do {
+    // Get the connection socket
+    int fd = PQsocket(pgc->conn);
+    if (fd < 0) {
+      ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, PG_FUNC_NAME ": PQsocket failed");
+      return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+    status = PQconnectPoll(pgc->conn);
+
+    ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                   PG_FUNC_NAME ": PQconnectPoll returned %s", pg_polling_status_string(status));
+
+    // PQsocketPoll makes the worker sleep until the socket is ready.
+    // Doing PQsocketPoll(fd, 1, 1, ..) will also work but it'd make the loop spin more due to
+    // the socket being writable while the response hasn't arrived yet. So we only wait for a single
+    // event at a time. -1 is waiting indefinitely.
+    int ready =
+        PQsocketPoll(fd, status == PGRES_POLLING_READING, status == PGRES_POLLING_WRITING, -1);
+
+    if (ready < 0) {
+      // PQsocketPoll mentions < 0 can also occur for an interrupt besides an error, so just
+      // continue in case of interrupt.
+      if (ngx_errno == NGX_EINTR) {
+        continue;
+      }
+      ngx_log_error(NGX_LOG_ERR, r->connection->log, ngx_errno,
+                    PG_FUNC_NAME ": PQsocketPoll failed");
+      return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+  } while (status == PGRES_POLLING_READING || status == PGRES_POLLING_WRITING);
+
+  if (status != PGRES_POLLING_OK) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PQconnectPoll failed: %s",
                   PQerrorMessage(pgc->conn));
     return NGX_HTTP_INTERNAL_SERVER_ERROR;
   }
