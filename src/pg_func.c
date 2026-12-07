@@ -127,6 +127,9 @@ static ngx_int_t pg_func_respond(ngx_http_request_t *r, PGresult *res) {
     .len  = PQgetlength(res, 0, 0),
   };
 
+  ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                 PG_FUNC_NAME ": response body is %uz bytes", response.len);
+
   /* Set Content-Type to "text/plain" */
   r->headers_out.content_type.len  = sizeof("text/plain") - 1;
   r->headers_out.content_type.data = (u_char *)"text/plain";
