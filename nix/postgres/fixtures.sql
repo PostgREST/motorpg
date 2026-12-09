@@ -22,6 +22,6 @@ create or replace function sleep(seconds text) returns text as $$
   select pg_sleep(seconds::int);
 $$ language sql;
 
-create or replace function big_response(megabytes text) returns text as $$
+create or replace function big_resultset(megabytes text) returns text as $$
   select repeat('x', 1024 * 1024 * (megabytes::int));
 $$ language sql;
