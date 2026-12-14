@@ -59,6 +59,10 @@ http {{
       pg_func null_result;
     }}
 
+    location /ignore_param {{
+      pg_func null_result $arg_ignored;
+    }}
+
     location /wrong2 {{
       pg_func some_rows;
     }}
@@ -182,7 +186,25 @@ def test_big_resultset(nginx_server):
 
 @pytest.mark.parametrize("nginx_server", [{"NGINX_CONF": NGINX_CONF}], indirect=True)
 def test_big_request(nginx_server):
-    """Bufffering a large query parameter to a pg function makes a subsequent request wait"""
+    """Bufffering a big parameter makes a subsequent request wait"""
+    parameter_size = 100 * 1024 * 1024 # 100mb
+    path = "/ignore_param?ignored=" + "x" * parameter_size
+    with closing(HTTPConnection(NGINX_HOST, timeout=TIMEOUT)) as connection:
+        connection.request("HEAD", path)
+
+        start = time.monotonic()
+        probe = requests.get(f"{BASE_URL}/probe", timeout=TIMEOUT)
+        elapsed = time.monotonic() - start
+
+        response = connection.getresponse()
+        assert response.status == 200
+        assert probe.status_code == 204
+        assert elapsed >= 0.1
+
+
+@pytest.mark.parametrize("nginx_server", [{"NGINX_CONF": NGINX_CONF}], indirect=True)
+def test_big_request_and_resultset(nginx_server):
+    """Bufffering a big parameter and a big result set makes a subsequent request wait"""
     parameter_size = 100 * 1024 * 1024 # 100mb
     path = "/greetings?firstname=" + "x" * parameter_size + "&lastname=Doe"
     with closing(HTTPConnection(NGINX_HOST, timeout=TIMEOUT)) as connection:
