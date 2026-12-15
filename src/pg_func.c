@@ -3,6 +3,7 @@
 #include <ngx_http.h>
 
 #include <math.h>
+#include <stdbool.h>
 #include <stdlib.h>
 
 #include <libpq-fe.h>
@@ -10,6 +11,8 @@
 
 #include "motorpg.h"
 #include "pg_func.h"
+
+#include "async.h"
 
 #define PG_TEXTOID 25
 #define PG_TEXT_RESULT_FORMAT 0
@@ -108,13 +111,6 @@ static ngx_str_t build_query(ngx_http_request_t *r, motor_conf *mconf) {
 }
 
 static ngx_int_t pg_func_respond(ngx_http_request_t *r, PGresult *res) {
-
-  if (res == NULL || PQresultStatus(res) != PGRES_TUPLES_OK) {
-    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PostgreSQL query failed: %s",
-                  res ? PQresultErrorMessage(res) : "no result");
-    return NGX_HTTP_INTERNAL_SERVER_ERROR;
-  }
-
   // Assume the function returns a scalar for simplicity
   if (PQntuples(res) != 1 || PQnfields(res) != 1) {
     ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PostgreSQL function didn't return a scalar");
@@ -243,11 +239,59 @@ static ngx_int_t pg_func_handler(ngx_http_request_t *r) {
   cleanup->data    = pgc;
   cleanup->handler = pg_cleanup_handler;
 
-  pgc->conn = PQconnectdb(
+  pgc->conn = PQconnectStart(
       ""); // picks the env vars automatically since Nginx passed them down to the worker
 
-  if (PQstatus(pgc->conn) != CONNECTION_OK) {
-    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PostgreSQL connection failed: %s",
+  if (pgc->conn == NULL || PQstatus(pgc->conn) == CONNECTION_BAD) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, PG_FUNC_NAME ": PQconnectStart failed %s",
+                  pgc->conn ? PQerrorMessage(pgc->conn) : "no connection");
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
+
+  PostgresPollingStatusType status = PGRES_POLLING_FAILED;
+
+  // We follow the procedure mentioned on the docs to establish connection:
+  // > Continue this loop until PQconnectPoll(conn) returns PGRES_POLLING_FAILED, indicating the
+  // connection procedure has failed, or PGRES_POLLING_OK, indicating the connection has been
+  // successfully made. >
+  // https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PQCONNECTSTARTPARAMS
+  do {
+    // Get the connection socket, according to
+    // https://www.postgresql.org/docs/current/libpq-status.html#LIBPQ-PQSOCKET this can change
+    // during connection. This due to retrying connection with another address.
+    int fd = PQsocket(pgc->conn);
+    if (fd < 0) {
+      ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, PG_FUNC_NAME ": PQsocket failed");
+      return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+    status = PQconnectPoll(pgc->conn);
+
+    ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                   PG_FUNC_NAME ": PQconnectPoll returned %s", pg_polling_status_string(status));
+
+    // PQsocketPoll makes the worker sleep until the socket is ready.
+    // Doing PQsocketPoll(fd, 1, 1, ..) will also work but it'd make the loop spin more due to
+    // the socket being writable while the response hasn't arrived yet. So we only wait for a single
+    // event at a time. -1 is waiting indefinitely.
+    int ready =
+        PQsocketPoll(fd, status == PGRES_POLLING_READING, status == PGRES_POLLING_WRITING, -1);
+
+    if (ready < 0) {
+      // PQsocketPoll mentions < 0 can also occur for an interrupt besides an error, so just
+      // continue in case of interrupt.
+      if (ngx_errno == NGX_EINTR) {
+        continue;
+      }
+      ngx_log_error(NGX_LOG_ERR, r->connection->log, ngx_errno,
+                    PG_FUNC_NAME ": PQsocketPoll failed");
+      return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+  } while (status == PGRES_POLLING_READING || status == PGRES_POLLING_WRITING);
+
+  if (status != PGRES_POLLING_OK) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PQconnectPoll failed: %s",
                   PQerrorMessage(pgc->conn));
     return NGX_HTTP_INTERNAL_SERVER_ERROR;
   }
@@ -258,11 +302,96 @@ static ngx_int_t pg_func_handler(ngx_http_request_t *r) {
     return NGX_HTTP_INTERNAL_SERVER_ERROR;
   }
 
-  // Execute the query
-  pgc->res = PQexecParams(pgc->conn, (const char *)query_str.data, nparams, paramTypes, paramValues,
-                          paramLengths, paramFormats, PG_TEXT_RESULT_FORMAT);
+  // set non-blocking so next PQ* calls are async
+  if (PQsetnonblocking(pgc->conn, 1) != 0) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PQsetnonblocking failed: %s",
+                  PQerrorMessage(pgc->conn));
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
 
-  return pg_func_respond(r, pgc->res);
+  // Execute the query
+  if (PQsendQueryParams(pgc->conn, (const char *)query_str.data, nparams, paramTypes, paramValues,
+                        paramLengths, paramFormats, PG_TEXT_RESULT_FORMAT) < 0) {
+    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PQsendQueryParams failed: %s",
+                  PQerrorMessage(pgc->conn));
+    return NGX_HTTP_INTERNAL_SERVER_ERROR;
+  }
+
+  PGconn *conn = pgc->conn;
+
+  // A PGconn has two essential buffers, the outBuffer and the inBuffer.
+  // Our job up next is to send the data from the outBuffer to the socket and
+  // receive the data from the socket to the inBuffer
+  while (true) {
+    // move bytes out of the outBuffer to the socket
+    int flush_status = PQflush(conn);
+
+    // decide next action according to the flush conditions
+    pg_async_q_action action = pg_query_next_action(conn, flush_status);
+
+    ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                   PG_FUNC_NAME ": next query action is %s", pg_async_q_action_string(action));
+
+    switch (action) {
+    case PG_ASYNC_FLUSH_FAILED:
+      ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PQflush failed: %s", PQerrorMessage(conn));
+      return NGX_HTTP_INTERNAL_SERVER_ERROR;
+
+    case PG_ASYNC_GET_RESULT: {
+      PGresult *res = PQgetResult(conn);
+      ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                     PG_FUNC_NAME ": PQgetResult returned %s", res ? PQresStatus(PQresultStatus(res)):"no more results");
+      if (res != NULL) {
+        pgc->res = res;
+      }
+      if (pgc->res == NULL || PQresultStatus(pgc->res) != PGRES_TUPLES_OK) {
+        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PostgreSQL query failed: %s",
+                      pgc->res ? PQresultErrorMessage(pgc->res) : "no result");
+        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+      }
+      // finished getting the result
+      if (res == NULL) {
+        return pg_func_respond(r, pgc->res);
+      }
+      // As per the docs:
+      // > PQgetResult must be called repeatedly until it returns a null pointer, indicating that the command is done.
+      // > https://www.postgresql.org/docs/19/libpq-async.html#LIBPQ-PQGETRESULT
+      // So we take advantage of our outer loop to keep doing that.
+      break;
+    }
+
+    case PG_ASYNC_WAIT_READ_READY:
+    case PG_ASYNC_WAIT_WRITE_OR_READ_READY: {
+      // this is the same socket as the one established in the connection
+      int fd = PQsocket(conn);
+
+      // We always wait for read because as stated by the manual:
+      // > It is necessary to check for read-ready and drain the input with PQconsumeInput, because
+      // the server can block trying to send us data, e.g., NOTICE messages, > and won't read our
+      // data until we read its. > https://www.postgresql.org/docs/19/libpq-async.html#LIBPQ-PQFLUSH
+      // This behavior is not tested as there was no easy way to reproduce waiting for NOTICE
+      // messages.
+      bool wait_for_read = true;
+      int  ready = PQsocketPoll(fd, wait_for_read, action == PG_ASYNC_WAIT_WRITE_OR_READ_READY, -1);
+      if (ready < 0) {
+        if (ngx_errno == NGX_EINTR) {
+          continue;
+        }
+        ngx_log_error(NGX_LOG_ERR, r->connection->log, ngx_errno,
+                      PG_FUNC_NAME ": PQsocketPoll failed");
+        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+      }
+
+      // move bytes out of the socket to the inBuffer
+      if (PQconsumeInput(conn) < 1) {
+        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0, "PQconsumeInput failed: %s",
+                      PQerrorMessage(conn));
+        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+      }
+      break;
+    }
+    }
+  }
 }
 
 /*
